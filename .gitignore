@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+.pytest_cache/
+*.pt
+results/quick/
+figures/quick/
+results/models/
+# third-party paper: cited in the report, not redistributed
+ssrn-4240842.pdf
+# Word lock files
+~$*

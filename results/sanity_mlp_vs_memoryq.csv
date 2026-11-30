@@ -1,0 +1,16 @@
+agent,seed,code,reference,state_agreement
+"MemoryQ (pool, gamma=0.95, egreedy)",0,CDDD,CDCC,0.5
+"MemoryQ (pool, gamma=0.95, egreedy)",1,CCCC,CDCC,0.75
+"MemoryQ (pool, gamma=0.95, egreedy)",2,CDCC,CDCC,1.0
+"MemoryQ (pool, gamma=0.95, egreedy)",3,CDCC,CDCC,1.0
+"MemoryQ (pool, gamma=0.95, egreedy)",4,CDCC,CDCC,1.0
+"MemoryQ (pool, gamma=0.95, boltzmann)",0,CDCD,CDCC,0.75
+"MemoryQ (pool, gamma=0.95, boltzmann)",1,CDDC,CDCC,0.75
+"MemoryQ (pool, gamma=0.95, boltzmann)",2,DDCC,CDCC,0.75
+"MemoryQ (pool, gamma=0.95, boltzmann)",3,CCCC,CDCC,0.75
+"MemoryQ (pool, gamma=0.95, boltzmann)",4,DDDD,CDCC,0.25
+MLP(k=1),0,CDDD,CDCC,0.5
+MLP(k=1),1,CDDD,CDCC,0.5
+MLP(k=1),2,CDDD,CDCC,0.5
+MLP(k=1),3,CDDD,CDCC,0.5
+MLP(k=1),4,CDDD,CDCC,0.5
