@@ -2,107 +2,125 @@
 
 Author 1, Author 2
 
-Deep Learning project, Insper, December 2026
+Deep Learning, Insper — December 2026
 
-Code: https://github.com/<your-username>/<your-repo>
+Code and data: https://github.com/<your-username>/<your-repo>
+
+**Abstract.** We study whether reinforcement-learning agents learn to cooperate in an iterated prisoner's dilemma framed as a trade war. We first reproduce Dolgopolov (2022): memoryless Q-learners almost never sustain cooperation under ε-greedy exploration (mean mutual-cooperation share 0.01), whereas under Boltzmann exploration they cooperate in the region predicted by the theory (agreement in 70 of 75 parameter settings). We then give the agents memory: a one-step Q-table, multilayer-perceptron deep Q-networks (DQN) that see the last k rounds, and a recurrent GRU deep Q-network that reads the whole history. Agents with memory learn reciprocal strategies that agree with Tit-for-Tat in 92–95% of rounds, but they are typically unforgiving (Grim Trigger). The GRU identifies the opponent's strategy better than any fixed-window MLP (accuracy 0.52 vs at most 0.44) but does not earn more as a player. Under observation noise, unforgiving policies collapse; only a GRU retrained with noise keeps cooperating at the level of Generous Tit-for-Tat (0.72 at 10% noise).
+
+**Keywords:** iterated prisoner's dilemma, Q-learning, deep recurrent Q-network, GRU, exploration, Tit-for-Tat.
 
 ## 1. Context
 
-Two trading countries face a recurring choice: keep trade open (C) or impose tariffs (D). A tariff pays off for the country that imposes it alone, but when both impose tariffs both lose. Each round pays (my payoff, other's payoff) of (3, 3) for C/C, (0, 5) for C/D, (5, 0) for D/C and (1, 1) for D/D: a prisoner's dilemma. In a single round D is always the better reply, so two self-interested countries end in a trade war worth 1 each instead of 3.
+Two trading countries repeatedly choose between keeping trade open (C) and imposing tariffs (D). The stage game is a prisoner's dilemma with payoffs (3, 3) for C/C, (0, 5) for C/D, (5, 0) for D/C and (1, 1) for D/D: D is the best reply in a single round, so self-interested players end in a trade war worth 1 each instead of 3. Cooperation can be sustained when the game is repeated and players condition on the past, because retaliation tomorrow makes cooperation worthwhile today. Tit-for-Tat (TfT), which cooperates first and then copies the opponent's last move, won Axelrod's (1984) tournaments, and win-stay, lose-shift (Pavlov) is more robust when moves are misread (Nowak & Sigmund, 1993).
 
-Cooperation can survive when the same players meet repeatedly and remember the past, because retaliation tomorrow makes cooperation worthwhile today. Axelrod's tournaments (1984) made Tit-for-Tat (TfT: cooperate first, then copy the opponent's last move) the classic example, and Nowak & Sigmund (1993) showed that "win-stay, lose-shift" (Pavlov) is more robust when moves are sometimes misread.
-
-Whether *learning* agents find such strategies is a different question. Dolgopolov (2022) studies two Q-learners with **no memory at all**, each storing one value for C and one for D. He proves that they can still end up cooperating, and that the outcome depends on the learning rate α and the exploration rule: with ε-greedy exploration (a random action with fixed probability) they always end in defection, while with logit/Boltzmann exploration (actions tried more often when their estimated value is close to the best) cooperation is the long-run outcome in part of the parameter space. This project reproduces that result and then gives the agents memory: a small table, then neural networks, including a recurrent GRU that reads the whole history of a match.
+Whether *learning* agents discover such strategies is a separate question, studied by simulation since Sandholm & Crites (1996). Dolgopolov (2022) shows that even two Q-learners **without memory**, each storing a single value per action, can converge to cooperation, and that the outcome depends on the learning rate α and on the exploration rule: ε-greedy exploration always leads to defection, while logit (Boltzmann) exploration leads to cooperation in part of the parameter space. We reproduce this result and extend it to agents with memory, including deep Q-networks.
 
 ## 2. Goals
 
-The project answers four research questions, as approved in the proposal (following the professor's feedback, the reproduction of Dolgopolov (2022) became its first part):
+Following the approved proposal (with the reproduction of Dolgopolov (2022) added after the professor's feedback), we address four research questions:
 
-- **RQ1.** Do memoryless Q-learners converge to cooperation or defection, and how does this depend on α? Does the simulation agree with the paper's theory?
+- **RQ1.** Do memoryless Q-learners converge to cooperation or defection, how does this depend on α, and does the simulation agree with the theory?
 - **RQ2.** Does ε-greedy exploration always lead to defection while Boltzmann exploration allows cooperation?
-- **RQ3.** Do agents with memory (a 1-step Q-table, an MLP with a fixed window, a GRU reading the whole history) learn Tit-for-Tat-like strategies? Does the GRU beat the MLP, both as a player and at identifying the opponent's strategy and predicting its next move (Stage 1 of the proposal)?
-- **RQ4.** When moves are sometimes misread (noise of 0%, 5% and 10%), does cooperation break down, and which agent copes best?
+- **RQ3.** Do agents with memory (a one-step Q-table, an MLP with a fixed window, a GRU) learn Tit-for-Tat-like strategies? Does the GRU outperform the MLP, both as a player and at identifying the opponent's strategy and predicting its next move?
+- **RQ4.** Does cooperation break down when moves are misread with probability 5% or 10%, and which agent copes best?
 
 ## 3. Methodology
 
 ### 3.1 Game and opponents
 
-Payoffs are T = 5, R = 3, P = 1, S = 0 (T > R > P > S and 2R > T + S). After each round the match continues with probability δ = 0.95 (20 rounds on average, with no known last round). With noise ε ∈ {0, 0.05, 0.10}, each player *observes* the opponent's move flipped with probability ε, independently; payoffs use the actual moves, but players act only on what they observe.
+Payoffs are T = 5, R = 3, P = 1, S = 0, so T > R > P > S and 2R > T + S. After each round the match continues with probability δ = 0.95 (expected length 20 rounds). Under noise ε ∈ {0, 0.05, 0.10}, each player observes the opponent's move flipped with probability ε, independently; payoffs depend on the actual moves, while players act only on their observations. The training opponents are AllC, AllD, Random (C with probability 0.5), TitForTat, GrimTrigger, Pavlov and TitForTwoTats; GenerousTFT (forgives an observed D with probability 0.1) and SuspiciousTFT (opens with D) are held out for evaluation.
 
-The seven **training opponents** are AllC, AllD, Random (C with probability 0.5), TitForTat, GrimTrigger (C until the opponent defects once, then D forever), Pavlov (repeat after CC or DC, switch after CD or DD) and TitForTwoTats (D only after two observed Ds in a row). Two **held-out opponents** are only used for evaluation: GenerousTFT (TfT that forgives an observed D with probability 0.1) and SuspiciousTFT (TfT that opens with D).
+### 3.2 Memoryless Q-learning
 
-### 3.2 Agents
+Each agent stores Q(C) and Q(D) only. After playing a and receiving r,
 
-**Memoryless Q-learner (the paper's agent).** Only Q(C) and Q(D); after playing a and receiving r, Q(a) ← (1 − α)Q(a) + α·r. Exploration is ε-greedy (ε = 0.05, ties go to C) or Boltzmann, P(a) = exp(Q(a)/τ)/Σ exp(Q(b)/τ) with τ = 0.2, computed after subtracting the larger Q-value so it cannot overflow. Starting values are drawn inside each action's payoff range, Q(C) ~ U[S, R], Q(D) ~ U[P, T], the state space used in the paper.
+$$ Q(a) ← (1 − α) Q(a) + α r $$ (1)
 
-**MemoryQ (1-step memory).** Tabular Q-learning whose state is the last joint *observed* move (CC, CD, DC, DD, plus a start state): Q(s,a) ← Q(s,a) + α[r + γ max Q(s′,·) − Q(s,a)], with target r on the last round. Because matches end at random, the target jumps between r and r + γ·max Q; with a constant α = 0.1 the learned policies changed from seed to seed even against fixed opponents. We therefore use a step size that decays with the visit count n of each state–action pair, α = 1/n^0.7 with a floor of 0.005 (the Robbins–Monro condition; Sutton & Barto 2018). Exploration is ε-greedy (ε = 0.1) or Boltzmann with τ = 0.3/(1 − 0.95γ), scaled because Q-values grow with γ.
+Actions are chosen ε-greedily (ε = 0.05) or with the Boltzmann (logit) rule
 
-**DQN agents (the deep learning part).** Each round is a one-hot vector of the joint observed move (4 dimensions). The **MLP-DQN** sees the last k ∈ {1, 3} rounds, zero-padded at the start of a match: Linear(4k, 64)–ReLU–Linear(64, 64)–ReLU–Linear(64, 2). The **GRU-DQN** (a deep recurrent Q-network; Hausknecht & Stone 2015) is a GRU with 64 hidden units followed by Linear(64, 2). It steps its hidden state one round at a time (reset each match); replay stores whole matches, and training unrolls them with a padding mask, computing the loss at every round. Both follow Mnih et al. (2015): γ = 0.95, Adam (learning rate 10⁻³, weight decay 10⁻⁴), Huber loss, batch 64, gradient clipping at 10, a target network, and ε decaying linearly from 1.0 to 0.05 over the first 60% of training, with a random training opponent each match. The MLP updates every 4 rounds from 50,000 stored transitions (target synced every 500 updates); the GRU updates once per match on 64 matches, unrolled for at most 50 rounds (target synced every 200 updates). The MLPs train for 3,000 matches and the GRU for 4,500, because its validation payoff was still rising at 3,000. Every 150 matches, the greedy agent plays 5 validation matches against each training opponent, and the best checkpoint is kept (early stopping, also a form of regularisation).
+$$ P(a) = exp(Q(a)/τ) / Σ_b exp(Q(b)/τ),   τ = 0.2 $$ (2)
 
-**Stage-1 predictors.** The same architectures (a GRU and MLPs with k ∈ {1, 3, 5}) are trained by supervised learning with two heads, the opponent's next move and the opponent's strategy, at every round. Data: 20,000 matches between a focal strategy and an opponent, both drawn from the training strategies (cut at 60 rounds), split 70/15/15, plus 2,000 matches against the held-out opponents. Loss = binary + categorical cross-entropy; Adam (10⁻³, weight decay 10⁻⁴), dropout 0.2, batch 128, up to 20 epochs with early stopping (patience 3).
+Initial values are drawn inside each action's payoff range, Q(C) ~ U[S, R] and Q(D) ~ U[P, T], which is the state space of the paper.
 
-### 3.3 Experiments and metrics
+### 3.3 Tabular Q-learning with one-step memory
 
-**A** (RQ1, RQ2): two memoryless learners play one run of 200,000 rounds; we report the shares of CC, CD+DC and DD in the last 20%. As in the paper's Figure 2, we sweep α ∈ {0.01, 0.05, 0.1, 0.2, 0.3, 0.5, 0.7, 1} and the relative punishment payoff x = (P − S)/(R − S) ∈ {0.1, 0.2, 0.3, 1/3, 0.4, …, 0.9}, keeping T = 5, R = 3, S = 0 and P = 3x (our game is x = 1/3). Every run is continued to 400,000 rounds to check that the length suffices. **B** (RQ3): MemoryQ plays 10,000 matches against each training opponent, against the whole pool and in self-play, for γ ∈ {0, 0.5, 0.9, 0.95, 0.99}; its greedy policy over CC, CD, DC, DD is classified among the 16 memory-1 policies (CDCD = TitForTat, CDDC = Pavlov, CDDD = Grim, DDDD = AllD, CCCC = AllC), ignoring states that cannot occur against a given opponent. **C** (RQ3): frozen DQNs play 100 matches against every opponent. **D** (RQ4): key settings repeated at noise 0, 0.05 and 0.10 in self-play (an agent against a copy of itself). **E**: a round-robin tournament and a PCA of the GRU's hidden states. **F**: Stage-1 accuracies.
+The state s is the last joint observed move (CC, CD, DC, DD, or a start state), and
 
-Metrics are **payoff per round**, **cooperation rate** and **TfT agreement**, the share of rounds in which the agent plays what TfT would play given the same observed history (for tables: the share of states where the policy equals TfT's). All numbers are **mean ± standard deviation over 5 seeds** (3 seeds for the GRU retrained under noise). The full pipeline (python run_all.py) takes about 21 minutes on a 12-core laptop CPU.
+$$ Q(s,a) ← Q(s,a) + α_n [ r + γ (1 − d) max_{a′} Q(s′,a′) − Q(s,a) ] $$ (3)
+
+with d = 1 on the last round of a match. Because matches end at random, the target is very noisy, and a constant α = 0.1 produced seed-dependent policies even against fixed opponents; we therefore use a visit-count step size $α_n = max(0.005, n^{−0.7})$, which satisfies the Robbins–Monro conditions (Sutton & Barto, 2018). Exploration is ε-greedy (ε = 0.1) or Boltzmann with τ = 0.3/(1 − 0.95γ), scaled because Q-values grow with γ.
+
+### 3.4 Deep Q-networks
+
+Each round is encoded as a one-hot vector of the joint observed move (4 dimensions). The **MLP-DQN** receives the last k ∈ {1, 3} rounds, zero-padded at the start of a match, through Linear(4k, 64)–ReLU–Linear(64, 64)–ReLU–Linear(64, 2). The **GRU-DQN**, a deep recurrent Q-network (Hausknecht & Stone, 2015), is a GRU with 64 hidden units followed by Linear(64, 2); its hidden state is updated once per round and reset at the start of each match. Both minimise the Huber loss $ℓ_H$ of the temporal-difference error with a target network $θ^{−}$ (Mnih et al., 2015):
+
+$$ L(θ) = E[ ℓ_H( r + γ (1 − d) max_{a′} Q_{θ⁻}(s′,a′) − Q_θ(s,a) ) ] $$ (4)
+
+with γ = 0.95, Adam (learning rate 10⁻³, weight decay 10⁻⁴), batch 64, gradient clipping at norm 10, and ε decaying linearly from 1.0 to 0.05 over the first 60% of training; each match is played against an opponent drawn uniformly from the training pool. The MLP updates every 4 rounds from a buffer of 50,000 transitions (target synchronised every 500 updates). The GRU stores whole matches and performs one update per match on 64 matches unrolled for at most 50 rounds with a padding mask (target synchronised every 200 updates). The MLPs are trained for 3,000 matches and the GRU for 4,500, since its validation payoff was still rising at 3,000. Every 150 matches the greedy agent is validated on 5 matches per training opponent and the best checkpoint is kept (early stopping).
+
+### 3.5 Supervised opponent models (Stage 1)
+
+The same architectures (a GRU and MLPs with k ∈ {1, 3, 5}) are trained to predict, at every round, the opponent's next move (binary cross-entropy) and its strategy (cross-entropy over the 7 training strategies). The data are 20,000 matches between a focal strategy and an opponent, both drawn from the training strategies and cut at 60 rounds, split 70/15/15, plus 2,000 matches against held-out opponents. Training uses Adam (10⁻³, weight decay 10⁻⁴), dropout 0.2, batch 128 and early stopping on the validation loss (patience 3, at most 20 epochs).
+
+### 3.6 Experimental protocol and metrics
+
+**A** (RQ1–2): two memoryless learners play 200,000 rounds; we report the shares of CC, CD/DC and DD over the last 20%. As in the paper's Figure 2, we vary α ∈ {0.01, 0.05, 0.1, 0.2, 0.3, 0.5, 0.7, 1} and the relative punishment payoff x = (P − S)/(R − S) ∈ {0.1, 0.2, 0.3, 1/3, 0.4, …, 0.9} with P = 3x (our game is x = 1/3); each run is continued to 400,000 rounds to verify that the run length suffices. **B** (RQ3): the tabular agent plays 10,000 matches against each opponent, against the pool and in self-play, for γ ∈ {0, 0.5, 0.9, 0.95, 0.99}; its greedy policy over (CC, CD, DC, DD) is classified among the 16 memory-1 policies, e.g. CDCD = TitForTat, CDDC = Pavlov, CDDD = Grim, DDDD = AllD. **C** (RQ3): the frozen DQNs play 100 matches against every opponent. **D** (RQ4): key settings are repeated at each noise level in self-play. **E**: a round-robin tournament and a principal component analysis (PCA) of GRU hidden states. **F**: Stage-1 accuracies. Metrics are payoff per round, cooperation rate and **TfT agreement**, the share of rounds in which an agent plays what TfT would play given the same observed history. All values are mean ± standard deviation over 5 seeds (3 for the GRU retrained under noise). The full pipeline runs in about 21 minutes on a 12-core laptop CPU.
 
 ## 4. Results
 
-### 4.1 Experiment A: memoryless learners (RQ1, RQ2)
+### 4.1 Memoryless learners (Experiment A; RQ1, RQ2)
 
-![Figure 1. Theory: sign of Δ in Dolgopolov's Corollary 4 (symmetric learners, logit rule).](../figures/phase1_theory.png){h=2.7}
+For symmetric learners under the logit rule, the paper's Corollary 4 predicts cooperation if Δ < 0 and defection if Δ > 0, where, with payoffs normalised so that R = 1 and S = 0,
 
-For symmetric learners under the logit rule, Corollary 4 predicts cooperation when Δ = 2x + Σₗ₌₂..z (x − qₗ) − (1 − x) < 0 and defection when Δ > 0, where qₗ = 1 − (1 − α)^(l−1) is the value of C after l − 1 rounds of mutual cooperation and z is the number of such rounds needed before C looks better than D. Our trade-war game (x = 1/3) lies exactly on the boundary Δ = 0 whenever α ≥ 1 − √(2/3) ≈ 0.18 (Figure 1), so the theory says both outcomes are possible there.
+$$ Δ = 2x + Σ_{l=2}^{z} (x − q_l) − (1 − x),   q_l = 1 − (1 − α)^{l−1} $$ (5)
 
-![Figure 2. Phase 1, Boltzmann exploration: share of mutual cooperation (last 20% of 200,000 rounds, mean of 5 seeds). Solid outlines: theory predicts cooperation; dashed: boundary.](../figures/phase1_boltzmann.png){h=3.3}
+and z is the number of rounds of mutual cooperation needed before C is valued above D. Our game lies exactly on the boundary Δ = 0 whenever α ≥ 1 − √(2/3) ≈ 0.18, so both outcomes are possible there.
 
-| Learning rate α | 0.01 | 0.05 | 0.1 | 0.2 | 0.3 | 0.5 | 0.7 | 1.0 |
-|---|---|---|---|---|---|---|---|---|
-| ε-greedy | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.02 ± 0.00 | 0.01 ± 0.00 | 0.01 ± 0.00 |
-| Boltzmann | 0.00 | 0.00 | 0.00 | 0.00 | 0.12 ± 0.27 | 0.22 ± 0.17 | 0.45 ± 0.32 | 0.29 ± 0.19 |
+![Figure 1. Share of mutual cooperation under Boltzmann exploration (last 20% of 200,000 rounds, mean of 5 seeds). Solid outlines: Corollary 4 predicts cooperation; dashed: boundary Δ = 0. The ε-greedy map is in figures/phase1_egreedy.png.](../figures/phase1_boltzmann.png){h=3.1}
 
-*Table 1. Share of mutual cooperation (CC) at our payoffs (x = 1/3), mean ± std over 5 seeds.*
+*Table 1. Share of mutual cooperation at our payoffs (x = 1/3), mean ± std over 5 seeds.*
 
-**RQ2 is confirmed.** Under ε-greedy, mutual cooperation is essentially absent: 0.01 on average over all 80 settings and at most 0.11 in any one, with mutual defection 0.94 on average. Under Boltzmann a clear cooperation region appears (Figure 2): for x ≤ 0.2 and α ≥ 0.2 the CC share is 0.99 ± 0.05.
+| α | ε-greedy | Boltzmann | α | ε-greedy | Boltzmann |
+|---|---|---|---|---|---|
+| 0.01 | 0.00 ± 0.00 | 0.00 ± 0.00 | 0.3 | 0.00 ± 0.00 | 0.12 ± 0.27 |
+| 0.05 | 0.00 ± 0.00 | 0.00 ± 0.00 | 0.5 | 0.02 ± 0.00 | 0.22 ± 0.17 |
+| 0.1 | 0.00 ± 0.00 | 0.00 ± 0.00 | 0.7 | 0.01 ± 0.00 | 0.45 ± 0.32 |
+| 0.2 | 0.00 ± 0.00 | 0.00 ± 0.00 | 1.0 | 0.01 ± 0.00 | 0.29 ± 0.19 |
 
-**RQ1 is confirmed, with the expected finite-run deviations.** Off the boundary, the simulation agrees with the sign of Δ in 70 of 75 settings. All five disagreements are "theory predicts cooperation, simulation defects", at small α (0.01 and 0.05 with x ≤ 0.2) or next to the boundary (x = 0.3, α = 0.2 and 0.3). This is the expected direction: the theory is a limit as exploration vanishes, and the paper's Section 6.1 shows that the time needed to reach cooperation grows very fast when many joint experiments are needed, as for small α. Slow learners defecting everywhere is the paper's Corollary 5. On the boundary (Table 1), CC shares are intermediate with a large spread across seeds: single runs alternate between long cooperative and long defecting stretches, which is what "both outcomes are possible" looks like in a finite simulation. Doubling the run length changes the CC share by at most 0.05 in 153 of 160 settings; the largest change (0.17) is at α = 0.3, x = 0.3 under Boltzmann, next to the boundary.
+Under ε-greedy exploration mutual cooperation is essentially absent (0.01 on average over all 80 settings, at most 0.11), confirming **RQ2**. Under Boltzmann exploration a cooperation region appears (Figure 1): for x ≤ 0.2 and α ≥ 0.2 the CC share is 0.99 ± 0.05. Off the boundary, the simulation agrees with the sign of Δ in 70 of 75 settings (**RQ1**). All five disagreements are cases where theory predicts cooperation but the simulation defects, at small α (0.01 and 0.05 with x ≤ 0.2) or next to the boundary (x = 0.3). This is the expected direction for a finite simulation: the theory is a limit as exploration vanishes, and the expected time to reach cooperation grows quickly when many joint experiments are required (the paper's Section 6.1); slow learners defecting is Corollary 5. On the boundary (Table 1), runs alternate between long cooperative and defecting phases, producing intermediate shares with large variance across seeds. Doubling the run length changes the CC share by at most 0.05 in 153 of 160 settings (maximum 0.17, next to the boundary).
 
-### 4.2 Experiment B: 1-step memory and Tit-for-Tat (RQ3, tabular)
+### 4.2 One-step memory (Experiment B; RQ3)
 
-![Figure 3. MemoryQ self-play: learned memory-1 policies (both players, 5 seeds).](../figures/memory_policy_freq.png)
+Against fixed opponents the tabular agent learns the correct best replies: for γ ≥ 0.9 it defects against AllC (payoff 4.89 ± 0.30) and AllD, and cooperates with GrimTrigger (policy CDDD in all 30 runs, payoff 3.00 ± 0.00) and TitForTat (AllC in 17 of 30 runs, payoff 2.87 ± 0.18). Since cooperating forever is already a best reply to TfT or Grim, nothing pushes the agent towards TfT itself.
 
-Against fixed opponents MemoryQ learns the correct best replies. For γ ≥ 0.9 it defects against AllC (payoff 4.89 ± 0.30) and AllD, cooperates with GrimTrigger (CDDD in all 30 runs, payoff 3.00 ± 0.00) and mostly cooperates with TitForTat (AllC in 17 of 30 runs, payoff 2.87 ± 0.18). Against TfT or Grim, cooperating forever is a best reply, so there is no pressure to learn TfT itself.
+![Figure 2. Policies learned by two tabular agents in self-play, by discount factor γ and exploration rule (both players, 5 seeds). TfT agreement by opponent is in figures/memory_tft_agreement.png.](../figures/memory_policy_freq.png)
 
-In self-play (Figure 3), memory changes the outcome compared with Experiment A, but only with ε-greedy exploration and a long horizon. With γ ≤ 0.5 every run learns AllD. With ε-greedy and γ ≥ 0.9, 73% of learned policies are **reciprocal** (Grim, Pavlov or TfT) and 23% are AllD; exact TfT appears in only 1 of 30 cases (3%). With Boltzmann, 93% are AllD even for γ ≥ 0.9: its scaled temperature makes the partner explore much more, and against a partner that often defects at random, defecting is the best reply. In frozen self-play at γ = 0.95, ε-greedy learners cooperate 0.29 ± 0.37 of the time (payoff 1.67 ± 0.73), Boltzmann learners 0.10 ± 0.21.
+In self-play (Figure 2), every run with γ ≤ 0.5 learns AllD. With ε-greedy exploration and γ ≥ 0.9, 73% of the learned policies are reciprocal (Grim, Pavlov or TfT) and 23% are AllD, but exact TfT appears only once in 30 cases. With Boltzmann exploration, 93% of the policies are AllD even for γ ≥ 0.9: the larger exploration makes the partner unreliable, and defection is the best reply to an unreliable partner. The TfT agreement of the learned policies peaks at 0.72 ± 0.18 (ε-greedy, γ = 0.9); reciprocal policies match TfT after CC and CD but usually not after DC and DD.
 
-![Figure 4. TfT agreement of the learned policy, by discount factor and by training opponent (visited states only).](../figures/memory_tft_agreement.png)
+### 4.3 Deep Q-networks (Experiment C; RQ3)
 
-TfT agreement (Figure 4) peaks at 0.72 ± 0.18 for ε-greedy self-play at γ = 0.9 and averages 0.49–0.55 over all opponents for every γ. The reciprocal policies agree with TfT after CC (cooperate) and CD (retaliate) but often differ after DC and DD, where Grim keeps punishing and Pavlov forgives.
+![Figure 3. DQN training (mean ± std over 5 seeds): payoff during ε-greedy training (left) and greedy validation payoff (right).](../figures/training_curves.png)
 
-### 4.3 Experiment C: neural agents (RQ3)
+All networks converge (Figure 3); the best validation payoff is 2.69 ± 0.05 for MLP(k=1), 2.62 ± 0.02 for MLP(k=3) and 2.66 ± 0.06 for the GRU, which learns more slowly and keeps improving until about 3,000 matches.
 
-![Figure 5. DQN training curves: training payoff (left, ε-greedy play) and validation payoff of the greedy agent (right), mean ± std over 5 seeds.](../figures/training_curves.png)
+*Table 2. Frozen DQN agents: payoff per round and TfT agreement (mean ± std over 5 seeds). Per-opponent results: figures/dqn_vs_opponents.png.*
 
-All three agents learn and their validation payoff flattens (Figure 5); the best validation payoff is 2.69 ± 0.05 for MLP(k=1), 2.62 ± 0.02 for MLP(k=3) and 2.66 ± 0.06 for the GRU. The GRU learns more slowly: its validation payoff keeps rising until about 3,000 matches, when both MLPs have already levelled off.
-
-![Figure 6. Frozen DQN agents against every opponent: payoff, cooperation rate and TfT agreement (mean ± std over 5 seeds). Shaded: held-out opponents.](../figures/dqn_vs_opponents.png){h=4.4}
-
-| Agent | Payoff, training opponents | Payoff, held-out | Payoff, all | TfT agreement |
+| Agent | Training opponents | Held-out opponents | All opponents | TfT agreement |
 |---|---|---|---|---|
 | MLP(k=1) | 2.69 ± 0.00 | 2.07 ± 0.00 | 2.55 ± 0.00 | 0.95 ± 0.00 |
 | MLP(k=3) | 2.61 ± 0.02 | 2.78 ± 0.09 | 2.65 ± 0.03 | 0.92 ± 0.09 |
 | GRU | 2.65 ± 0.04 | 2.40 ± 0.37 | 2.59 ± 0.06 | 0.94 ± 0.01 |
 
-*Table 2. Frozen DQN agents: payoff per round and TfT agreement (mean ± std over 5 seeds).*
+All three agents learn the same type of strategy: cooperate first, keep cooperating while the opponent does, and defect after being exploited, matching TfT in 92–95% of rounds (Table 2). Read as a memory-1 policy, MLP(k=1) is Grim (CDDD) in all five seeds, while the GRU learns CDDD (2 seeds), CDCC (2) or Pavlov (1). No agent exploits AllC (payoff 3.00 rather than 5): early in a match AllC is indistinguishable from TitForTat or GrimTrigger, and probing would trigger permanent punishment from GrimTrigger. The agents differ against the held-out SuspiciousTFT, which opens with D: the Grim-like MLP(k=1) never recovers (1.15 ± 0.01), the GRU sometimes does (1.79 ± 0.74) and MLP(k=3) usually does (2.58 ± 0.20). As a consistency check, MLP(k=1) agrees with the tabular agent trained against the same pool (γ = 0.95, ε-greedy, modal policy CDCC) on the two reciprocity states (C after CC, D after CD) but not on the two forgiveness states.
 
-All three learn the same kind of strategy: **cooperate first, keep cooperating while the opponent does, defect after being exploited**, agreeing with TfT in 0.92–0.95 of rounds (Table 2). As a memory-1 policy, MLP(k=1) is Grim (CDDD) in all 5 seeds; the GRU learns CDDD in 2 seeds, CDCC in 2 and Pavlov (CDDC) in 1. None exploits AllC (payoff 3.00, not 5): early in a match AllC looks exactly like TfT or GrimTrigger, and testing whether the opponent forgives would cost a whole match of punishment against GrimTrigger. The differences appear against the held-out SuspiciousTFT, which opens with D: the Grim-like MLP(k=1) then defects forever (payoff 1.15 ± 0.01), the GRU sometimes recovers (1.79 ± 0.74) and MLP(k=3) recovers most often (2.58 ± 0.20). As a sanity check, MLP(k=1) agrees with the most common MemoryQ policy trained against the same pool (γ = 0.95, ε-greedy: CDCC) on the two reciprocity states, C after CC and D after CD, but not on the two forgiveness states (state agreement 0.50).
+### 4.4 Noise (Experiment D; RQ4)
 
-### 4.4 Experiment D: noise (RQ4)
+![Figure 4. Cooperation rate in self-play under observation noise (mean ± std over seeds); grey lines are fixed reference strategies.](../figures/noise.png){h=3.0}
 
-![Figure 7. Cooperation rate in self-play as observation noise increases (mean ± std over seeds). Grey lines: fixed reference strategies.](../figures/noise.png){h=3.2}
+*Table 3. Cooperation rate in self-play under observation noise ε (mean ± std over seeds).*
 
-| Agent (self-play) | ε = 0 | ε = 0.05 | ε = 0.10 |
+| Agent | ε = 0 | ε = 0.05 | ε = 0.10 |
 |---|---|---|---|
 | TitForTat | 1.00 ± 0.00 | 0.67 ± 0.01 | 0.60 ± 0.01 |
 | Pavlov | 1.00 ± 0.00 | 0.88 ± 0.00 | 0.78 ± 0.01 |
@@ -110,72 +128,57 @@ All three learn the same kind of strategy: **cooperate first, keep cooperating w
 | MLP(k=1) | 1.00 ± 0.00 | 0.36 ± 0.01 | 0.24 ± 0.01 |
 | MLP(k=3) | 0.90 ± 0.22 | 0.64 ± 0.18 | 0.52 ± 0.19 |
 | GRU | 1.00 ± 0.00 | 0.56 ± 0.21 | 0.42 ± 0.23 |
-| GRU trained with noise (3 seeds) | 1.00 ± 0.00 | 0.71 ± 0.04 | 0.72 ± 0.07 |
-| MemoryQ ε-greedy (γ = 0.95) | 0.29 ± 0.39 | 0.00 ± 0.00 | 0.05 ± 0.10 |
-| Memoryless Boltzmann (α = 0.7) | 0.25 ± 0.20 | 0.25 ± 0.20 | 0.25 ± 0.20 |
+| GRU trained with noise | 1.00 ± 0.00 | 0.71 ± 0.04 | 0.72 ± 0.07 |
 
-*Table 3. Cooperation rate in self-play under observation noise ε.*
+A single misread move makes TfT retaliate and triggers a chain of mutual retaliation, so TfT's cooperation falls from 1.00 to 0.60 at 10% noise, while Pavlov (0.78) and GenerousTFT (0.73) recover, as predicted by Nowak & Sigmund (1993). Agents trained without noise degrade more than TfT, in proportion to how unforgiving their policy is: the Grim-like MLP(k=1) falls to 0.24. The GRU retrained under noise is the most robust learned agent (0.72 ± 0.07 at 10% noise, payoff 2.59 per round), on par with GenerousTFT. The tabular agent loses its limited cooperation as soon as noise is present (0.29 ± 0.39 without noise, at most 0.05 with noise), and the memoryless learners, which never observe the opponent's moves, are unaffected by construction (Boltzmann, α = 0.7: 0.25 ± 0.20 at every noise level).
 
-**Noise breaks cooperation, but not equally.** A single misread move makes TfT retaliate, its partner retaliates back, and they fall into alternating or mutual defection: TfT drops from 1.00 to 0.67 at 5% noise and 0.60 at 10%. Pavlov (0.78 at 10%) and GenerousTFT (0.73) recover better, as Nowak & Sigmund (1993) predict. Neural agents trained without noise lose more than TfT, in proportion to how unforgiving their policy is: the Grim-like MLP(k=1) falls to 0.24. The GRU **retrained with noise** copes best of the learned agents (0.72 ± 0.07 at 10%, payoff 2.59 per round), about as well as GenerousTFT. MemoryQ loses its little cooperation as soon as there is noise. The memoryless learners are a control: they never look at the opponent's moves, so noise cannot change their behaviour (their 0.25 differs from Table 1's 0.45 at α = 0.7 because of the large spread across seeds and a shorter run of 100,000 rounds).
+### 4.5 Tournament and hidden-state analysis (Experiment E)
 
-### 4.5 Experiment E: tournament and PCA
+In a round-robin tournament of all 13 strategies and frozen agents (50 matches per pair and seed; figures/tournament.png), the top three are GenerousTFT (2.74 per round), TitForTat (2.74) and TitForTwoTats (2.71), followed by the learned agents MLP(k=3) (2.70), GRU (2.70), the tabular agent (2.68) and MLP(k=1) (2.66); AllD ranks last (1.93), reproducing Axelrod's (1984) finding that unconditional defection wins individual encounters but loses overall.
 
-![Figure 8. Round-robin tournament of all strategies and frozen agents (no noise).](../figures/tournament.png){h=3.0}
+![Figure 5. First two principal components of 5,770 GRU hidden states (seed 0), coloured by opponent; explained variance 56% and 22%.](../figures/pca_gru.png){h=2.9}
 
-In the round-robin tournament (Figure 8, 50 matches per pair and seed), the top three are fixed strategies: GenerousTFT (2.74 per round), TitForTat (2.74) and TitForTwoTats (2.71). The learned agents follow closely: MLP(k=3) 2.70, GRU 2.70, MemoryQ 2.68 (its most common policy against the pool: cooperate first, then CDCC) and MLP(k=1) 2.66. AllD is last (1.93), Axelrod's (1984) classic result: defecting beats any single cooperator head-to-head but loses overall, because it turns every match into a trade war.
+The first component separates trade-war histories (AllD, mean PC1 = −4.75) from cooperative ones (all nice opponents near +1.1), and the second isolates histories with mixed moves (Random +1.25, SuspiciousTFT +1.80) (Figure 5). The five nice training opponents and the held-out GenerousTFT lie on a single curve: against a cooperating agent they generate identical histories, so the hidden state encodes how cooperative the match has been rather than the opponent's identity.
 
-![Figure 9. PCA of GRU hidden states (seed 0) collected while playing each opponent.](../figures/pca_gru.png){h=3.0}
+### 4.6 Opponent prediction (Experiment F; RQ3)
 
-The PCA of 5,770 GRU hidden states (Figure 9) explains 56% (PC1) and 22% (PC2) of the variance. PC1 separates the trade-war states (AllD, mean PC1 = −4.75) from the cooperative ones (all nice opponents near +1.1); PC2 separates Random (+1.25) and SuspiciousTFT (+1.80), whose histories mix moves. The five nice training opponents and the held-out GenerousTFT lie on the same curve: against a cooperating agent they produce identical histories, so the GRU cannot, and need not, tell them apart. The hidden state encodes "how cooperative has this match been" rather than the opponent's identity.
+![Figure 6. Stage 1 (mean over 5 seeds): test accuracies (left) and strategy-classification accuracy by round (right). The GRU confusion matrix is in figures/supervised_confusion.png.](../figures/supervised_accuracy.png)
 
-### 4.6 Stage 1: predicting and identifying the opponent
+*Table 4. Supervised prediction accuracy on the test set (mean ± std over 5 seeds).*
 
-![Figure 10. Stage 1: next-move and strategy accuracy (left) and strategy accuracy by round (right), mean over 5 seeds.](../figures/supervised_accuracy.png)
-
-| Model | Next move, test | Next move, held-out | Strategy, last round |
+| Model | Next move (test) | Next move (held-out) | Strategy (last round) |
 |---|---|---|---|
 | GRU | 0.906 ± 0.005 | 0.851 ± 0.003 | 0.517 ± 0.004 |
 | MLP(k=1) | 0.878 ± 0.006 | 0.763 ± 0.002 | 0.284 ± 0.005 |
 | MLP(k=3) | 0.904 ± 0.004 | 0.883 ± 0.020 | 0.388 ± 0.006 |
 | MLP(k=5) | 0.906 ± 0.005 | 0.882 ± 0.014 | 0.443 ± 0.005 |
 
-*Table 4. Stage-1 accuracies (mean ± std over 5 seeds).*
-
-Next-move prediction is easy for every model with more than one round of memory (0.90–0.91); most errors come from the Random opponent, which cannot be predicted. **Identifying the opponent is where memory matters**: the GRU reaches 0.517 at the last round, against 0.284, 0.388 and 0.443 for windows of 1, 3 and 5 rounds (chance is 1/7 ≈ 0.14). Each MLP stops improving once its window is full (MLP(k=1) at 0.29 from round 3), while the GRU keeps accumulating evidence (0.55 by round 10). On held-out opponents, however, the GRU predicts next moves slightly worse than MLP(k=3) and MLP(k=5) (0.851 vs 0.883), a sign that it fits the training strategies more closely.
-
-![Figure 11. GRU strategy classification at the last round (row-normalised; bottom rows: held-out opponents).](../figures/supervised_confusion.png){h=3.0}
-
-The remaining errors are mostly unavoidable (Figure 11): AllD (0.95) and Random (0.84) are recognised reliably, while AllC, TfT, GrimTrigger, Pavlov and TitForTwoTats are confused with each other because, against a cooperating player, they all just cooperate. GenerousTFT is spread over these nice classes, and SuspiciousTFT, which opens with D and then echoes, is mostly classified as Random (0.76).
+Next-move prediction is easy for every model with more than one round of context (0.90–0.91); the residual error comes mainly from the Random opponent. Strategy identification is where memory matters: the GRU reaches 0.517 against 0.284–0.443 for the MLPs (chance 1/7 ≈ 0.14). Each MLP plateaus once its window is full (MLP(k=1) at 0.29 from round 3), whereas the GRU keeps accumulating evidence (0.55 by round 10). Most remaining confusions are unavoidable: AllD (0.95) and Random (0.84) are recognised reliably, while the five nice strategies are confused with one another because they all cooperate against a cooperator. On held-out opponents the GRU predicts next moves slightly worse than MLP(k=3) and MLP(k=5) (0.851 vs 0.883), suggesting a closer fit to the training strategies.
 
 ## 5. Discussion
 
-**Does memory produce Tit-for-Tat?** Memory produces *reciprocity*, not exact TfT. Every agent with memory that learns to cooperate does so conditionally: it cooperates after mutual cooperation and retaliates after being exploited, the two defining features of TfT, so its play agrees with TfT in 92–95% of rounds. What it does after a punishment round varies, and the most common answer is Grim (never forgive) rather than TfT (forgive at once). Without noise forgiveness is never tested, because a well-behaved opponent never needs to be forgiven, so nothing pushes the agents towards TfT's forgiveness.
+**Memory produces reciprocity, not exact Tit-for-Tat.** Every agent with memory that learns to cooperate does so conditionally, cooperating after mutual cooperation and retaliating after exploitation, the two defining features of TfT. What follows a punishment round varies, and the most frequent choice is Grim (never forgive). Without noise, forgiveness is never tested, because a well-behaved opponent never needs to be forgiven, so the training signal does not select TfT over Grim.
 
-**Does the GRU add value over the MLP?** As a *predictor*, yes: it identifies the opponent's strategy far better than any fixed window (0.52 vs at most 0.44), because it keeps accumulating evidence over the whole match. As a *player*, not clearly: payoffs differ by less than 0.1 per round and the ranking changes between training and held-out opponents. The PCA explains why: against this pool a good policy only needs to know whether the opponent has defected recently, which a short window already provides.
+**The GRU is a better model of the opponent but not a better player.** It identifies the opponent's strategy far better than any fixed window (0.52 vs at most 0.44) because it integrates evidence over the whole match, yet its payoff is within 0.1 per round of the MLPs. The PCA explains the gap: against this opponent pool, a good policy only needs to know whether the opponent defected recently, which a short window already provides.
 
-**Effect of noise.** Noise reverses the noise-free ranking. Unforgiving policies, which look optimal without noise, collapse into trade wars after a single misread move; training under noise teaches the GRU to forgive, and it then cooperates about as much as GenerousTFT. For trade negotiations the lesson matches the classic literature: when signals are noisy, some forgiveness is necessary to avoid escalation.
+**Noise reverses the ranking of strategies.** Unforgiving policies, optimal without noise, collapse into trade wars after a single misread move, whereas training under noise teaches the GRU to forgive. In trade-policy terms, when signals are unreliable, some forgiveness is necessary to avoid escalation.
 
-**Back to Dolgopolov.** Without memory the exploration rule decides the outcome: under ε-greedy, leaving cooperation needs one player's mistake but returning to it needs both players' mistakes at once, so defection wins in the long run. With memory the roles reverse in our tabular experiments: ε-greedy self-play sustains reciprocity more often than Boltzmann, whose larger exploration makes the partner look unreliable.
+**Exploration matters with and without memory.** Without memory, ε-greedy exploration makes leaving cooperation (one player's mistake) more likely than returning to it (two simultaneous mistakes), so defection prevails, as the theory predicts. With memory the ordering reverses in our tabular experiments: ε-greedy self-play sustains reciprocity more often than Boltzmann, whose larger exploration makes the partner look unreliable.
 
 ## 6. Limitations
 
-- **Finite runs approximate limit results.** The paper's predictions hold as exploration vanishes and time goes to infinity; our runs use fixed exploration (ε = 0.05, τ = 0.2) and 200,000 rounds. The disagreements at small α and near the boundary fit this, but we cannot prove they disappear in longer runs.
-- **Few seeds for a bistable process.** At our payoffs single runs switch between long cooperative and defecting periods, so 5 seeds give imprecise means (std up to 0.32).
-- **Small opponent pool.** Five of the seven training strategies behave identically against a cooperator. A richer pool (exploitable or probing opponents) would reward memory more and might favour the GRU as a player.
-- **Hyperparameters.** Network size, learning rate, exploration schedule and training length were not tuned systematically; the GRU was trained longer than the MLPs (4,500 vs 3,000 matches).
-- **Tabular design choices.** MemoryQ's decaying step size and γ-scaled temperature were needed for stable results; other choices would change the Boltzmann results.
-- **Noise retraining** was done only for the GRU, with 3 seeds.
+The paper's predictions are limits as exploration vanishes, whereas our runs use fixed exploration (ε = 0.05, τ = 0.2) and 200,000 rounds; the disagreements at small α are consistent with finite-time effects but not proven to vanish. At x = 1/3 the process is bistable, so 5 seeds give imprecise means (standard deviation up to 0.32). Five of the seven training opponents behave identically against a cooperator; a richer pool would reward memory more and could favour the GRU as a player. Network size, learning rates, exploration schedules and training lengths were not tuned systematically, and the GRU was trained longer than the MLPs. The tabular agent's decaying step size and γ-scaled temperature were necessary for stable results, and other choices would change the Boltzmann results. Finally, only the GRU was retrained under noise, with 3 seeds.
 
 ## 7. Conclusion
 
-We reproduced the main result of Dolgopolov (2022): memoryless Q-learners can cooperate, but only with Boltzmann exploration and a learning rate that is not too small (mutual cooperation 0.99 ± 0.05 for x ≤ 0.2 and α ≥ 0.2; agreement with the theory in 70 of 75 settings), while ε-greedy always ends in defection. Our trade-war payoffs sit exactly on the paper's boundary, where both outcomes occur. Agents with memory, whether a Q-table, an MLP or a GRU deep Q-network, learn reciprocal strategies that agree with Tit-for-Tat in over 90% of rounds, but they tend to be unforgiving (Grim) rather than exact TfT. The GRU is clearly better than the MLP at identifying the opponent (0.52 vs at most 0.44) but not at playing against this pool. Under noise, unforgiving learned strategies collapse, and only the GRU trained with noise keeps cooperating at the level of Generous Tit-for-Tat: for learning agents as for countries, forgiveness has to be learned in a noisy world.
+We reproduced the central result of Dolgopolov (2022): memoryless Q-learners cooperate only with Boltzmann exploration and a sufficiently large learning rate (mutual cooperation 0.99 ± 0.05 for x ≤ 0.2 and α ≥ 0.2; agreement with the theory in 70 of 75 settings), while ε-greedy learners defect; our trade-war payoffs lie exactly on the theoretical boundary, where both outcomes occur. Agents with memory, whether tabular, MLP or GRU deep Q-networks, learn reciprocal strategies that agree with Tit-for-Tat in over 90% of rounds but tend towards the unforgiving Grim Trigger. The GRU is the best model of the opponent but not the best player, and under noise only the GRU trained with noise keeps cooperating at the level of Generous Tit-for-Tat: forgiveness, for learning agents as for countries, must be learned in a noisy environment.
 
 ## 8. References
 
-- Axelrod, R. (1984). *The Evolution of Cooperation*. Basic Books.
+- Axelrod, R. (1984). *The Evolution of Cooperation*. New York: Basic Books.
 - Dolgopolov, A. (2022). Reinforcement learning in a prisoner's dilemma. SSRN Working Paper 4240842.
-- Hausknecht, M., & Stone, P. (2015). Deep recurrent Q-learning for partially observable MDPs. *AAAI Fall Symposium on Sequential Decision Making for Intelligent Agents*.
-- Mnih, V., et al. (2015). Human-level control through deep reinforcement learning. *Nature*, 518, 529–533.
+- Hausknecht, M., & Stone, P. (2015). Deep recurrent Q-learning for partially observable MDPs. In *AAAI Fall Symposium on Sequential Decision Making for Intelligent Agents*.
+- Mnih, V., Kavukcuoglu, K., Silver, D., et al. (2015). Human-level control through deep reinforcement learning. *Nature*, 518, 529–533.
 - Nowak, M., & Sigmund, K. (1993). A strategy of win-stay, lose-shift that outperforms tit-for-tat in the Prisoner's Dilemma game. *Nature*, 364, 56–58.
 - Sandholm, T. W., & Crites, R. H. (1996). Multiagent reinforcement learning in the iterated prisoner's dilemma. *Biosystems*, 37(1–2), 147–166.
-- Sutton, R. S., & Barto, A. G. (2018). *Reinforcement Learning: An Introduction* (2nd ed.). MIT Press.
+- Sutton, R. S., & Barto, A. G. (2018). *Reinforcement Learning: An Introduction* (2nd ed.). Cambridge, MA: MIT Press.
