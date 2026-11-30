@@ -322,7 +322,7 @@ def build(out=OUT):
             add_inline(p, line)
         i += 1
     doc.core_properties.title = "Learning to Cooperate in an Iterated Trade War"
-    doc.core_properties.author = "Author 1, Author 2"
+    doc.core_properties.author = "Alessandro Geiss"
     doc.save(out)
     print("wrote", out)
 

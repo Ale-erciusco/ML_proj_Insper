@@ -1,10 +1,10 @@
 # Learning to Cooperate in an Iterated Trade War: Q-Learning and GRU Agents
 
-Author 1, Author 2
+Alessandro Geiss
 
 Deep Learning, Insper — December 2026
 
-Code and data: https://github.com/<your-username>/<your-repo>
+Code and data: https://github.com/Ale-erciusco/ML_proj_Insper
 
 **Abstract.** We study whether reinforcement-learning agents learn to cooperate in an iterated prisoner's dilemma framed as a trade war. We first reproduce Dolgopolov (2022): memoryless Q-learners almost never sustain cooperation under ε-greedy exploration (mean mutual-cooperation share 0.01), whereas under Boltzmann exploration they cooperate in the region predicted by the theory (agreement in 70 of 75 parameter settings). We then give the agents memory: a one-step Q-table, multilayer-perceptron deep Q-networks (DQN) that see the last k rounds, and a recurrent GRU deep Q-network that reads the whole history. Agents with memory learn reciprocal strategies that agree with Tit-for-Tat in 92–95% of rounds, but they are typically unforgiving (Grim Trigger). The GRU identifies the opponent's strategy better than any fixed-window MLP (accuracy 0.52 vs at most 0.44) but does not earn more as a player. Under observation noise, unforgiving policies collapse; only a GRU retrained with noise keeps cooperating at the level of Generous Tit-for-Tat (0.72 at 10% noise).
 
